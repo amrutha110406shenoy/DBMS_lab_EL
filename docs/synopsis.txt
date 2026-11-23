@@ -1,0 +1,71 @@
+RV College of Engineering®, Bengaluru – 59
+Department of Computer Science and Engineering
+DATABASE MANAGEMENT SYSTEMS (CD252IA)
+Synopsis
+TITLE
+ChronoLedger – Tamper-Evident Timesheet Ledger with Burnout & Budget-Drift Prediction
+TEAM
+
+USN:
+Name
+1RV24CS020
+Adya Dalmia
+1RV24CS033
+Amrutha Shenoy
+
+1. Introduction
+The project aims to develop a database-driven timesheet and project-cost system for an IT services company using a hybrid RDBMS–NoSQL architecture with a hash-chained ledger. Structured entities such as employees, departments, clients, projects, tasks, billing rates and approvals are managed in PostgreSQL, while semi-structured, high-frequency data such as raw activity events, timer start/stop pings, edit history and comments are handled by MongoDB.
+A key feature of the system is tamper-evidence: every approved timesheet is hash-chained into an append-only ledger (each block stores the hash of the previous block), so hours that have been approved and invoiced cannot be silently altered. On top of this data, an ML layer flags burnout risk (sustained overtime, weekend logging) and budget drift (projects likely to overrun) before they happen, supporting proactive decisions by managers and HR.
+2. Literature Review
+Tamper-evident record keeping. Microsoft’s ledger feature in SQL Server 2022 and Azure SQL [1] shows that tamper-evidence is now built into mainstream relational databases: append-only ledger tables block updates and deletes, rows are SHA-256 hashed into blocks that include the previous block’s hash, and stored digests let an auditor re-verify the whole chain. Canciani et al. [2] generalise this idea in their work on auditable data structures, which lets external auditors verify the consistency of data history without trusting the data owner. These works support our design of chaining approvals inside the database instead of running a full public blockchain.
+Hybrid SQL and NoSQL storage. Khan et al. [3] systematically review SQL and NoSQL performance studies and conclude that SQL databases are well suited to OLTP workloads, whereas NoSQL stores suit large-scale, unstructured or fast-growing data. Bjeladinovic [4] examines running SQL and NoSQL databases side by side in one system, the pattern we follow with PostgreSQL for transactional timesheet data and MongoDB for high-frequency activity events.
+Workload, burnout and project overruns. A 4-year longitudinal study by Chen et al. [5] found that prolonged overtime significantly predicts worsening burnout, with overtime workers about 3.1 times more likely to report high personal burnout, which motivates using overtime and weekend logging as risk signals. Teodosio et al. [6] build a Support Vector Machine model that predicts employee burnout and expose it through an interactive interface for non-technical organisational users. For budget prediction, Shamim et al. [7] systematically review 39 studies on ML, deep learning and hybrid models for project cost estimation and report that neural networks, SVMs, decision trees and gradient-boosting models improve prediction accuracy, and Fred and Temkin [8] survey the wider use of ML in software engineering processes.
+Gap. Commercial time-tracking tools mostly store editable timesheets in one database with no integrity guarantee, and treat wellbeing analytics and budget forecasting as separate products. A system that combines a tamper-evident approval ledger, a hybrid SQL–NoSQL store, and burnout plus budget-drift prediction on the same time-log data is not commonly available; ChronoLedger targets this gap.
+3. Existing System
+Current timesheet tools (spreadsheets, basic HR/PM portals) store hours in a single mutable database, so approved or invoiced entries can be edited without trace.
+Raw activity data (timer pings, edits, comments) is either discarded or stored as rigid rows, making behavioural analysis and audits difficult.
+Overtime, weekend work and budget consumption are reviewed manually and after the fact, so burnout and cost overruns are detected late.
+Billing disputes with clients cannot be resolved with verifiable proof that billed hours match approved hours.
+4. Proposed System
+Implements a hybrid PostgreSQL (RDBMS)–MongoDB (NoSQL) architecture for efficient storage of both structured records and high-frequency semi-structured events.
+Employs normalized relational tables for employees, departments, clients, projects, tasks, billing rates, timesheets and approvals, with triggers that block edits to approved rows.
+Maintains an append-only ledger in which every approval stores prev_hash and the SHA-256 of the record; a verification query re-computes the chain to detect tampering.
+Provides SQL analytics (views, window functions) for utilisation, overtime and budget burn, and an ML layer that predicts burnout risk and budget drift and stores risk scores back in the database.
+Difference: Unlike existing systems, ChronoLedger makes billed hours provably immutable and links wellbeing and financial risk prediction to the same verified time-log data.
+5. Relational Database Structure
+Core Tables (Attributes listed):
+1. DEPARTMENTS (dept_id PK, dept_name, head_emp_id FK → EMPLOYEES)
+2. EMPLOYEES (emp_id PK, name, email, role, dept_id FK → DEPARTMENTS, manager_id FK → EMPLOYEES, joined_at)
+3. CLIENTS (client_id PK, client_name, contact_email, billing_terms)
+4. PROJECTS (project_id PK, project_name, client_id FK → CLIENTS, start_date, end_date, budget_hours, budget_amount, status)
+5. TASKS (task_id PK, project_id FK → PROJECTS, title, estimated_hours, status)
+6. ASSIGNMENTS (assign_id PK, emp_id FK → EMPLOYEES, task_id FK → TASKS, assigned_on)
+7. BILLING_RATES (rate_id PK, emp_id FK → EMPLOYEES, hourly_rate, effective_from, effective_to)
+8. TIMESHEETS (entry_id PK, emp_id FK → EMPLOYEES, task_id FK → TASKS, work_date, hours, is_billable, status)
+9. APPROVALS (approval_id PK, entry_id FK → TIMESHEETS, approver_id FK → EMPLOYEES, decision, approved_at)
+10. LEDGER_BLOCKS (block_id PK, approval_id FK → APPROVALS, record_hash, prev_hash, created_at) – append-only
+11. RISK_SCORES (score_id PK, emp_id FK → EMPLOYEES, project_id FK → PROJECTS, burnout_score, drift_score, computed_at)
+Relationships (cardinality & short meaning)
+DEPARTMENTS → EMPLOYEES — One-to-many: a department has many employees; each employee belongs to one department.
+CLIENTS → PROJECTS — One-to-many: a client can own many projects; each project belongs to one client.
+PROJECTS → TASKS — One-to-many: a project is broken into many tasks; each task belongs to one project.
+EMPLOYEES ↔ TASKS (Assignment) — Many-to-many: employees work on many tasks and tasks have many employees, resolved via ASSIGNMENTS.
+TIMESHEETS → APPROVALS — One-to-one: each approved timesheet entry has one approval record.
+APPROVALS → LEDGER_BLOCKS — One-to-one: each approval creates exactly one ledger block, linked to the previous block by prev_hash.
+EMPLOYEES → BILLING_RATES — Weak Entity: a rate exists only for an employee and a validity period.
+6. RDBMS AND NoSQL Integration
+RDBMS: PostgreSQL manages structured, transactional data such as employees, projects, tasks, timesheets, approvals and billing rates, with constraints, triggers and stored procedures enforcing rules.
+NoSQL: MongoDB stores high-frequency, variable-schema data in collections such as activity_events, timer_pings, edit_history and task_comments, which are too voluminous and irregular for fixed tables.
+Ledger: The append-only ledger (LEDGER_BLOCKS) hash-chains every approval; updates and deletes are blocked by triggers, and a verification query detects any broken link.
+Integration: A service layer links both databases through shared keys (emp_id, task_id, entry_id). Daily aggregates from MongoDB (overtime streaks, weekend logging, idle gaps) are combined with SQL data (budget vs. actual hours, task progress) as ML features; predicted burnout and budget-drift scores are written back to RISK_SCORES.
+7. Societal Concern
+The project addresses employee wellbeing and fair billing in the IT services industry. By detecting sustained overtime and weekend work early, it helps organisations prevent burnout and supports healthier work practices, while the tamper-evident ledger promotes transparency and trust between employees, companies and clients by preventing hours from being altered after approval. Access control, and use of aggregated risk scores for support rather than punishment, reflect responsible handling of employee data and privacy.
+References
+[1] Microsoft, "Ledger overview – SQL Server," Microsoft Learn, 2025. [Online]. Available: https://learn.microsoft.com/en-us/sql/relational-databases/security/ledger/ledger-overview
+[2] A. Canciani, C. Felicioli, F. Severino and D. Tortola, "Auditable data structures: theory and applications," arXiv:2306.01886, 2023.
+[3] W. Khan, T. Kumar, Z. Cheng, K. Raj, A. M. Roy and B. Luo, "SQL and NoSQL databases software architectures performance analysis and assessments – A systematic literature review," arXiv:2209.06977, 2022.
+[4] S. Bjeladinovic, "Parallel utilization of SQL and NoSQL databases," in Proc. Central European Conf. Information and Intelligent Systems (CECIIS), 2025.
+[5] Y.-H. Chen, G.-P. Jong, C.-W. Yang and C.-H. Lee, "Prolonged overtime predicts worsening burnout among healthcare workers: A 4-year longitudinal study in Taiwan," Healthcare, vol. 13, no. 15, art. 1859, 2025, doi: 10.3390/healthcare13151859.
+[6] B. W. G. Teodosio, M. J. O. T. Lira, P. H. M. Araújo and L. R. C. Farias, "Support vector machine-based burnout risk prediction with an interactive interface for organizational use," arXiv:2510.25509, 2025.
+[7] M. M. I. Shamim, A. B. bin Abdul Hamid, T. E. Nyamasvisva and N. S. B. Rafi, "Advancement of artificial intelligence in cost estimation for project management success: A systematic review of machine learning, deep learning, regression, and hybrid models," Modelling, vol. 6, no. 2, art. 35, 2025.
+[8] N. Fred and I. O. Temkin, "A systematic literature review on the use of machine learning in software engineering," arXiv:2406.13877, 2024.

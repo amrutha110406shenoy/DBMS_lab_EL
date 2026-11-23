@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChronoLedger</title>
+<style>
+  :root { --fg:#1c2330; --muted:#55607a; --line:#cfd6e4; --bg:#f5f7fb; --card:#fff; --accent:#1f4fb4; --ok:#14683a; --bad:#b3261e; --warn:#8a5a00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.4 system-ui, sans-serif; color:var(--fg); background:var(--bg); }
+  header { display:flex; align-items:center; gap:1rem; padding:.6rem 1rem; background:var(--accent); color:#fff; }
+  header h1 { font-size:1.15rem; margin:0; flex:1; }
+  main { max-width:1200px; margin:0 auto; padding:1rem; }
+  nav { display:flex; flex-wrap:wrap; gap:.3rem; margin-bottom:1rem; }
+  nav button[aria-selected="true"] { background:var(--accent); color:#fff; }
+  section, .card { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:.8rem 1rem; margin-bottom:1rem; }
+  h2 { font-size:1.05rem; margin:0 0 .6rem; }
+  button { font:inherit; padding:.3rem .7rem; border:1px solid var(--accent); background:#fff; color:var(--accent); border-radius:4px; cursor:pointer; margin:0 .15rem .15rem 0; }
+  header button { border-color:#fff; }
+  button.primary { background:var(--accent); color:#fff; }
+  :focus-visible { outline:3px solid #f2a900; outline-offset:2px; }
+  label { display:inline-flex; flex-direction:column; font-size:.85rem; color:var(--muted); margin:0 .8rem .5rem 0; }
+  label.inline { flex-direction:row; align-items:center; gap:.3rem; }
+  input, select { font:inherit; padding:.3rem; border:1px solid #8892a8; border-radius:4px; color:var(--fg); background:#fff; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:.88rem; }
+  th, td { border-bottom:1px solid var(--line); padding:.3rem .5rem; text-align:left; vertical-align:top; }
+  th { background:#eef1f8; position:sticky; top:0; }
+  tr.sub td { font-weight:600; background:#f8f9fc; }
+  .badge { padding:.05rem .45rem; border-radius:10px; font-size:.8rem; border:1px solid currentColor; }
+  .b-approved, .b-low { color:var(--ok); } .b-rejected, .b-high { color:var(--bad); }
+  .b-submitted, .b-medium { color:var(--warn); } .b-draft { color:var(--muted); }
+  #banner > div { padding:.5rem 1rem; display:flex; gap:1rem; align-items:center; border-left:6px solid var(--bad); background:#fdecea; color:#611a15; }
+  #banner > div.info { border-color:var(--ok); background:#e6f4ea; color:#0d3b20; }
+  #banner > div span { flex:1; }
+  .big { font-size:1.6rem; font-weight:700; padding:.8rem; border-radius:6px; margin:.5rem 0; }
+  .big.ok { background:#e6f4ea; color:var(--ok); } .big.bad { background:#fdecea; color:var(--bad); }
+  pre { background:#eef1f8; padding:.5rem; overflow-x:auto; margin:.3rem 0; }
+  .note { color:var(--muted); font-size:.85rem; }
+  .row { display:flex; flex-wrap:wrap; align-items:flex-end; }
+  #login { max-width:420px; margin:2rem auto; }
+  #chartbox { position:relative; height:300px; }
+  @media print {
+    header, nav, #banner, button, form, .noprint, #riskcard, #login { display:none !important; }
+    body { background:#fff; } section, .card { border:0; padding:0; }
+    body.printing section:not(.pt) { display:none; }
+  }
+</style>
+</head>
+<body>
+<header><h1>ChronoLedger</h1><span id="who"></span><button id="logout" hidden>Log out</button></header>
+<div id="banner" role="alert"></div>
+<main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

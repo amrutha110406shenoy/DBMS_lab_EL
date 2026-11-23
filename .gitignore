@@ -1,0 +1,8 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.codegraph/
+# generated at runtime: ledger digests, job/reconciliation reports, load-test results
+exports/*
+!exports/.gitkeep

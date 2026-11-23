@@ -1,0 +1,93 @@
+# ChronoLedger: docker compose up --build   → UI and API on http://localhost:8000
+# Defaults are for local development only; copy .env.example to .env to change them.
+
+x-app: &app
+  build: ./backend
+  environment:
+    PG_ADMIN_DSN: postgresql://postgres:${PG_ADMIN_PASSWORD:-postgres}@postgres:5432/chronoledger
+    PG_APP_DSN: postgresql://login_app:${PG_APP_PASSWORD:-login_app_dev}@postgres:5432/chronoledger
+    PG_APP_PASSWORD: ${PG_APP_PASSWORD:-login_app_dev}
+    MONGO_URI: mongodb://chrono_app:${MONGO_APP_PASSWORD:-chrono_app_dev}@mongo:27017/chronoledger?authSource=chronoledger
+    JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+    MODEL_DIR: /models
+    EXPORT_DIR: /exports
+    DB_DIR: /db
+  volumes:
+    - ./db:/db:ro
+    - models:/models
+    - ./exports:/exports
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: chronoledger
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-postgres}
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "max_connections=200"]
+    ports: ["127.0.0.1:5432:5432"]  # localhost only: dev credentials
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d chronoledger"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+      retries: 3
+
+  mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-root_dev}
+      MONGO_INITDB_DATABASE: chronoledger
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:-chrono_app_dev}
+    ports: ["127.0.0.1:27017:27017"]
+    volumes:
+      - mongodata:/data/db
+      - ./db/mongo/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # mongosh is a Node process: probing every 2s cost ~45% of a core. Fast only while starting.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+      retries: 3
+
+  # One-shot: versioned migrations, demo seed (idempotent), model training.
+  migrate:
+    <<: *app
+    command: sh -c "python -m app.migrate && python -m app.seed && python -m app.ml train"
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+
+  # Least privilege: the API gets only the login_app DSN, never the superuser one.
+  api:
+    <<: *app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${API_WORKERS:-4}
+    environment:
+      PG_APP_DSN: postgresql://login_app:${PG_APP_PASSWORD:-login_app_dev}@postgres:5432/chronoledger
+      PG_POOL_MAX: ${PG_POOL_MAX:-16}  # per worker; keep workers × this well under max_connections (200)
+      MONGO_URI: mongodb://chrono_app:${MONGO_APP_PASSWORD:-chrono_app_dev}@mongo:27017/chronoledger?authSource=chronoledger
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      EXPORT_DIR: /exports
+      FRONTEND_DIR: /frontend
+    ports: ["127.0.0.1:8000:8000"]
+    volumes:
+      - ./db:/db:ro
+      - models:/models
+      - ./exports:/exports
+      - ./frontend:/frontend:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Daily jobs (§5.3): ledger verify, digest export, reconciliation, scoring.
+  scheduler:
+    <<: *app
+    command: python -m app.jobs --loop ${JOB_INTERVAL_SECONDS:-86400}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:
+  mongodata:
+  models:
