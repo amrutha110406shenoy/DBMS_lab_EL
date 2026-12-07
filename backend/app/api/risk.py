@@ -17,6 +17,13 @@ def latest(user=Depends(require(*VIEWERS))):
         return c.execute("SELECT * FROM v_risk_latest ORDER BY coalesce(burnout_score, drift_score) DESC").fetchall()
 
 
+@router.get("/risk/mine")
+def mine(user=Depends(require("employee", "manager", "project_manager", "hr", "admin"))):
+    # an employee's own latest burnout indicator; RLS gives employees no other rows
+    with tx(user) as c:
+        return c.execute("SELECT * FROM v_risk_latest WHERE emp_id = %s", (user["emp_id"],)).fetchall()
+
+
 @router.get("/risk/alerts")
 def alerts(user=Depends(require(*VIEWERS))):
     with tx(user) as c:

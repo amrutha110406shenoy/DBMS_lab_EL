@@ -353,10 +353,11 @@ def test_manager_sees_self_and_direct_reports_only(app, admin):
     assert seen <= reports | {MANAGER} and seen & reports
 
 
-def test_employee_cannot_read_risk_scores_or_password_hash(app):
+def test_employee_reads_only_own_risk_and_no_password_hash(app):
     act_as(app, EMP, "employee")
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        app.execute("SELECT * FROM risk_scores")
+    # employees may read their own indicator, and only that
+    assert {r["emp_id"] for r in app.execute("SELECT DISTINCT emp_id FROM risk_scores WHERE emp_id IS NOT NULL")} <= {EMP}
+    assert app.execute("SELECT count(*) AS n FROM risk_scores WHERE project_id IS NOT NULL").fetchone()["n"] == 0
     app.rollback()
     act_as(app, EMP, "employee")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):

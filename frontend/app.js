@@ -64,11 +64,11 @@ function table(rows, opts = {}) {
       if (opts.rollup && i === (first < 0 ? 0 : first)) c = el('span', { style: 'padding-left:' + (IND[r.level] ?? 0) * 1.2 + 'rem' }, first < 0 ? 'Total' : c);
       return el('td', {}, c);
     }));
-    if (opts.actions) tr.append(el('td', {}, opts.actions(r)));
+    if (opts.actions) { const td = el('td', { class: 'act' }, opts.actions(r)); opts.actionsFirst ? tr.prepend(td) : tr.append(td); }
     return tr;
   });
   const head = keys.map(k => el('th', { scope: 'col' }, k));
-  if (opts.actions) head.push(el('th', { scope: 'col' }, 'actions'));
+  if (opts.actions) { const th = el('th', { scope: 'col' }, 'actions'); opts.actionsFirst ? head.unshift(th) : head.push(th); }
   return el('div', { class: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, head)), el('tbody', {}, body)));
 }
 
@@ -137,8 +137,8 @@ const TABS = [
   { id: 'ledger', label: 'Ledger', roles: ['finance', 'admin', 'auditor'], render: renderLedger },
   { id: 'bill', label: 'Billing', roles: ['finance', 'admin', 'auditor'], render: renderBilling },
   { id: 'ana', label: 'Analytics', roles: ['manager', 'project_manager', 'hr', 'finance', 'admin', 'auditor'], render: renderAnalytics },
-  { id: 'risk', label: 'Risk', roles: ['hr', 'manager', 'project_manager', 'admin'], render: renderRisk },
-  { id: 'admin', label: 'Admin', roles: ['admin', 'auditor'], render: renderAdmin },
+  { id: 'risk', label: 'Risk', roles: ['employee', 'hr', 'manager', 'project_manager', 'admin'], render: renderRisk },
+  { id: 'admin', label: 'Admin', roles: ['admin', 'auditor', 'project_manager'], render: renderAdmin },
 ];
 
 function showTab(t, nav, panel) {
@@ -155,7 +155,8 @@ function showApp() {
   $('app').replaceChildren(nav, panel, risk);
   api('/risk/summary').then(r => r && risk.append(table(r)));
   risk.append(el('p', { class: 'note' }, 'Risk scores are advisory and must never be the sole basis for employment decisions.'));
-  if (tabs.length) showTab(tabs[0], nav, panel);
+  const first = (me.role === 'manager' && tabs.find(t => t.id === 'appr')) || tabs[0];
+  if (first) showTab(first, nav, panel);
 }
 
 // ---------- login ----------
@@ -175,13 +176,37 @@ function showLogin() {
 function logout() { setTok(null); timer.buf = []; clearInterval(timer.hb); timer.task = null; showLogin(); }
 $('logout').onclick = () => { banner(); logout(); };
 
+// ---------- comments (MongoDB task_comments) ----------
+function commentBox() {
+  const box = el('section', { hidden: true }), list = el('div'), body = el('input', { id: 'cbody', type: 'text', required: true });
+  let target = null;
+  const load = async () => {
+    const rows = await api('/comments' + qs(target)); if (!rows) return;
+    list.replaceChildren(...(rows.length ? rows.map(c => el('div', { class: 'cmt' },
+      el('span', { class: 'note' }, 'emp #' + c.emp_id + ' · ' + String(c.created_at).slice(0, 16).replace('T', ' ') + (c.versions && c.versions.length ? ' (edited)' : '') + ': '),
+      c.body, ' ',
+      c.emp_id === me.emp_id ? [
+        el('button', { onclick: async () => { const t = prompt('Edit comment:', c.body); if (t && await api('/comments/' + c._id, { method: 'PATCH', body: { body: t } })) load(); } }, 'Edit'),
+        el('button', { onclick: async () => { if (await api('/comments/' + c._id, { method: 'DELETE' }) !== undefined) load(); } }, 'Delete')] : null))
+      : [el('p', { class: 'note' }, 'No comments yet.')]));
+  };
+  const f = el('form', { onsubmit: async ev => {
+    ev.preventDefault();
+    if (await api('/comments', { method: 'POST', body: { task_id: target.task_id, entry_id: target.entry_id, body: body.value } })) { body.value = ''; load(); }
+  } }, el('label', { for: 'cbody' }, 'New comment', body), el('button', { class: 'primary', type: 'submit' }, 'Add comment'),
+    el('button', { type: 'button', onclick: () => { box.hidden = true; } }, 'Close'));
+  const h = el('h2');
+  box.append(h, list, f);
+  return { node: box, open(task_id, entry_id) { target = { task_id, entry_id }; h.textContent = 'Comments on entry ' + entry_id; box.hidden = false; load(); box.scrollIntoView({ block: 'nearest' }); } };
+}
+
 // ---------- My Time ----------
 function renderTime(p) {
   let editId = null, tasks = [];
   const sel = el('select', { id: 'tt' }), date = el('input', { id: 'td', type: 'date', value: today(), required: true }),
     hrs = el('input', { id: 'th', type: 'number', step: '0.25', min: '0.25', max: '24', required: true }),
     bill = el('input', { id: 'tb', type: 'checkbox', checked: true });
-  const warn = el('div', { class: 'note' }), list = el('div'), week = el('p');
+  const warn = el('div', { class: 'note' }), list = el('div'), week = el('p'), cmts = commentBox();
   const cancel = el('button', { type: 'button', hidden: true, onclick: () => reset() }, 'Cancel edit');
   const reset = () => { editId = null; cancel.hidden = true; hrs.value = ''; };
   const f = el('form', { onsubmit: async ev => {
@@ -206,6 +231,7 @@ function renderTime(p) {
     list.replaceChildren(table(rows, { actions: r => {
       const a = [];
       const edit = act('Edit', () => { editId = r.entry_id; sel.value = r.task_id; date.value = r.work_date; hrs.value = r.hours; bill.checked = r.is_billable; cancel.hidden = false; hrs.focus(); });
+      a.push(act('Comments', () => cmts.open(r.task_id, r.entry_id)));
       const submit = act('Submit', async () => { if (await api('/timesheets/' + r.entry_id + '/submit', { method: 'POST' })) load(); });
       if (r.status === 'draft') a.push(edit, act('Delete', async () => { if (await api('/timesheets/' + r.entry_id, { method: 'DELETE' }) !== undefined) load(); }), submit);
       if (r.status === 'rejected') a.push(edit, submit);
@@ -238,7 +264,7 @@ function renderTime(p) {
   const iv = setInterval(() => { if (!clock.isConnected) clearInterval(iv); else tick(); }, 1000);
   tick();
 
-  p.append(el('section', {}, f), tm, el('section', {}, el('h2', {}, 'My entries'), week, list));
+  p.append(el('section', {}, f), tm, el('section', {}, el('h2', {}, 'My entries'), week, list), cmts.node);
   api('/my/tasks').then(t => {
     tasks = t || [];
     sel.replaceChildren(...tasks.map(x => el('option', { value: x.task_id }, (x.project_name || x.project_id) + ' — ' + (x.title || x.task_title || x.task_id))));
@@ -249,7 +275,7 @@ function renderTime(p) {
 
 // ---------- Approvals ----------
 function renderApprovals(p) {
-  const remark = el('input', { id: 'rem', type: 'text' }), list = el('div');
+  const remark = el('input', { id: 'rem', type: 'text' }), list = el('div'), cmts = commentBox();
   async function load() {
     const rows = await api('/approvals/queue');
     if (!rows) return;
@@ -259,10 +285,16 @@ function renderApprovals(p) {
       banner(decision === 'approved' ? 'Approved entry ' + r.entry_id + '; ledger block ' + res.block_id : 'Rejected entry ' + r.entry_id, true);
       load();
     };
-    list.replaceChildren(table(rows, { actions: r => [
-      el('button', { onclick: () => decide(r, 'approved') }, 'Approve'), el('button', { onclick: () => decide(r, 'rejected') }, 'Reject')] }));
+    const view = rows.map(r => ({ entry_id: r.entry_id, employee: r.emp_name, project: r.project_name, task: r.task_title,
+      work_date: r.work_date, hours: r.hours, billable: r.is_billable ? 'yes' : 'no' }));
+    const byId = new Map(rows.map(r => [r.entry_id, r]));
+    list.replaceChildren(rows.length ? table(view, { actionsFirst: true, actions: v => [
+      el('button', { class: 'primary', onclick: () => decide(byId.get(v.entry_id), 'approved') }, 'Approve'),
+      el('button', { onclick: () => decide(byId.get(v.entry_id), 'rejected') }, 'Reject'),
+      el('button', { onclick: () => cmts.open(byId.get(v.entry_id).task_id, v.entry_id) }, 'Comments')] })
+      : el('p', { class: 'note' }, 'Nothing waiting for approval.'));
   }
-  p.append(el('section', {}, el('h2', {}, 'Approval queue'), el('label', { for: 'rem' }, 'Remark (optional, applies to next decision)', remark), list));
+  p.append(el('section', {}, el('h2', {}, 'Approval queue'), el('label', { for: 'rem' }, 'Remark (optional, applies to next decision)', remark), list), cmts.node);
   load();
 }
 
@@ -299,14 +331,32 @@ function renderBilling(p) {
   api('/clients').then(r => r && r.forEach(c => cl.append(el('option', { value: c.client_id }, c.client_name))));
   const inv = report('Invoice support', 'invoice-support', { getParams: () => ({ client_id: cl.value }), controls: [el('label', { for: 'cf' }, 'Client', cl)] });
   cl.onchange = () => inv.reload();
+  if (me.role === 'finance') p.append(renderRates());
   p.append(report('Cost rollup (task / project / client / total)', 'cost-rollup'), inv, report('Cost by department', 'cost-by-department'));
+}
+
+function renderRates() {
+  const out = el('div'), sec = el('section', {}, el('h2', {}, 'Billing rates'));
+  const load = async v => { const r = await api('/billing-rates' + qs({ emp_id: v && v.emp_id })); if (r) out.replaceChildren(table(r)); };
+  const f = form('Set billing rate', [['emp_id', 'Employee id', 'number'], ['hourly_rate', 'Hourly rate', 'number'], ['effective_from', 'Effective from', 'date']], async v => {
+    if (await api('/billing-rates', { method: 'POST', body: v })) { banner('Rate saved for employee ' + v.emp_id, true); load({ emp_id: v.emp_id }); }
+  });
+  const find = form('Show rates of employee', [['emp_id', 'Employee id', 'number']], load, 'Show');
+  sec.append(f, find, out); load();
+  return sec;
 }
 
 function renderAnalytics(p) {
   const box = el('div', { id: 'chartbox' }, el('canvas', { role: 'img', 'aria-label': 'Budget used versus time elapsed per project' }));
   const draw = rows => {
-    if (chart) chart.destroy();
-    if (!window.Chart) return;
+    if (chart) { chart.destroy(); chart = null; }
+    if (!window.Chart) { // offline: Chart.js comes from a CDN, so draw plain bars instead
+      box.replaceChildren(...rows.flatMap(r => [el('div', { class: 'note' }, String(r.project_name || r.project_id)),
+        ...[['% budget used', r.pct_budget_used, '#1f4fb4'], ['% time elapsed', r.pct_time_elapsed, '#e08a00']].map(([l, v, col]) =>
+          el('div', { class: 'bar', title: l + ': ' + v, style: 'width:' + Math.min(100, Math.max(0, Number(v) || 0)) + '%;background:' + col }, l + ' ' + v))]));
+      return;
+    }
+    if (!box.firstChild || box.firstChild.tagName !== 'CANVAS') box.replaceChildren(el('canvas', { role: 'img', 'aria-label': 'Budget used versus time elapsed per project' }));
     chart = new Chart(box.firstChild, { type: 'bar', data: { labels: rows.map(r => r.project_name || r.project_id), datasets: [
       { label: '% budget used', data: rows.map(r => r.pct_budget_used), backgroundColor: '#1f4fb4' },
       { label: '% time elapsed', data: rows.map(r => r.pct_time_elapsed), backgroundColor: '#e08a00' }] },
@@ -319,6 +369,13 @@ function renderAnalytics(p) {
 
 // ---------- Risk ----------
 function renderRisk(p) {
+  if (me.role === 'employee') {
+    const mine = el('section', {}, el('h2', {}, 'My wellbeing indicator'));
+    api('/risk/mine').then(r => r && mine.append(r.length ? table(r.map(x => ({ burnout_score: x.burnout_score, risk_level: x.risk_level, factors: x.factors, computed_at: x.computed_at })))
+      : el('p', { class: 'note' }, 'No score computed for you yet.')));
+    p.append(el('p', { class: 'note' }, 'Only you (and HR / your manager) can see this. It is advisory, to support you, never to penalise you.'), mine);
+    return;
+  }
   const alerts = el('section', {}, el('h2', {}, 'High-risk alerts')), latest = el('section', {}, el('h2', {}, 'Latest scores'));
   api('/risk/alerts').then(r => r && alerts.append(table(r)));
   api('/risk/latest').then(r => r && latest.append(table(r)));
@@ -337,23 +394,35 @@ function renderRisk(p) {
 
 // ---------- Admin ----------
 function renderAdmin(p) {
-  if (me.role === 'admin') {
+  if (me.role === 'admin' || me.role === 'project_manager') {
     const mk = (title, ep, fields) => form('Create ' + title, fields, async (v, inputs) => {
       const r = await api('/' + ep, { method: 'POST', body: v });
       if (r) { banner('Created ' + title + ': ' + JSON.stringify(r), true); inputs.forEach(x => { x.i.value = ''; }); }
     });
+    const adm = me.role === 'admin';
     const forms = el('section', {}, el('h2', {}, 'Master data'),
-      mk('department', 'departments', [['dept_name', 'Name']]),
-      mk('client', 'clients', [['client_name', 'Name'], ['contact_email', 'Contact email', 'email'], ['billing_terms', 'Billing terms']]),
+      adm && mk('department', 'departments', [['dept_name', 'Name']]),
+      adm && mk('client', 'clients', [['client_name', 'Name'], ['contact_email', 'Contact email', 'email'], ['billing_terms', 'Billing terms']]),
       mk('project', 'projects', [['client_id', 'Client id', 'number'], ['project_name', 'Name'], ['start_date', 'Start', 'date'], ['end_date', 'End', 'date'], ['budget_hours', 'Budget hours', 'number'], ['budget_amount', 'Budget amount', 'number']]),
       mk('task', 'tasks', [['project_id', 'Project id', 'number'], ['title', 'Title'], ['estimated_hours', 'Est. hours', 'number']]),
       mk('assignment', 'assignments', [['emp_id', 'Employee id', 'number'], ['task_id', 'Task id', 'number'], ['assigned_on', 'Assigned on', 'date']]),
-      mk('employee', 'employees', [['dept_id', 'Dept id', 'number'], ['manager_id', 'Manager id', 'number'], ['name', 'Name'], ['email', 'Email', 'email'],
+      adm && mk('employee', 'employees', [['dept_id', 'Dept id', 'number'], ['manager_id', 'Manager id', 'number'], ['name', 'Name'], ['email', 'Email', 'email'],
         ['role', 'Role', ['employee', 'manager', 'project_manager', 'hr', 'finance', 'admin', 'auditor']], ['joined_at', 'Joined', 'date'], ['password', 'Password', 'password']]),
-      form('Deactivate employee', [['emp_id', 'Employee id', 'number']], async v => {
+      adm && form('Deactivate employee', [['emp_id', 'Employee id', 'number']], async v => {
         if (await api('/employees/' + v.emp_id, { method: 'PATCH', body: { is_active: false, reason: 'deactivated via UI' } })) banner('Employee ' + v.emp_id + ' deactivated', true);
       }, 'Deactivate'));
     p.append(forms);
+  }
+  if (me.role === 'admin' || me.role === 'project_manager') {
+    const ents = me.role === 'admin' ? ['employees', 'departments', 'clients', 'projects', 'tasks', 'assignments'] : ['projects', 'tasks', 'assignments'];
+    const out = el('div'), sel = el('select', { id: 'bent' }, ents.map(e => el('option', { value: e }, e)));
+    const show = async () => { const r = await api('/' + sel.value); if (r) out.replaceChildren(table(r.slice(0, 200))); };
+    const edit = form('Edit a record', [['id', 'Record id', 'number'], ['field', 'Field'], ['value', 'New value (true/false/number/text, empty = null)'], ['reason', 'Reason']], async v => {
+      let val = v.value === undefined ? null : v.value;
+      if (typeof val === 'string') { try { val = JSON.parse(val); } catch (e) { /* plain text */ } }
+      if (await api('/' + sel.value + '/' + v.id, { method: 'PATCH', body: { [v.field]: val, reason: v.reason || 'edited via UI' } })) { banner('Updated ' + sel.value + ' #' + v.id, true); show(); }
+    }, 'Update');
+    p.append(el('section', {}, el('h2', {}, 'Browse and edit master data'), el('label', { for: 'bent' }, 'Table', sel), el('button', { onclick: show }, 'Load'), edit, out));
   }
   const sect = (title, path, on404) => {
     const out = el('div'), s = el('section', {}, el('h2', {}, title), out);
@@ -363,6 +432,7 @@ function renderAdmin(p) {
     });
     return s;
   };
+  if (me.role === 'project_manager') return;
   p.append(sect('Audit log', '/audit-log?limit=100'), sect('Reconciliation report', '/reconciliation', 'Not produced yet.'));
   if (me.role === 'admin') p.append(sect('Slow queries', '/admin/slow-queries'));
 }

@@ -220,7 +220,7 @@ def test_risk_visibility(http, who):
     mgr_rows = ok(http.get("/api/risk/latest", headers=who["mgr"]))
     assert {r["emp_id"] for r in hr_rows if r["emp_id"]} > {r["emp_id"] for r in mgr_rows if r["emp_id"]}
     reports = {e["emp_id"] for e in ok(http.get("/api/employees", headers=who["mgr"])) if e["manager_id"] == 10}
-    assert {r["emp_id"] for r in mgr_rows if r["emp_id"]} <= reports
+    assert {r["emp_id"] for r in mgr_rows if r["emp_id"]} <= reports | {10}  # direct reports + their own indicator
     assert ok(http.get("/api/risk/summary", headers=who["emp"]))  # aggregated view is open to all
 
 
@@ -296,3 +296,11 @@ def test_reconciliation_and_slow_queries(http, who):
     assert "orphans" in rec
     slow = ok(http.get("/api/admin/slow-queries", headers=who["admin"]))
     assert slow and "mean_exec_time" in slow[0]
+
+
+def test_employee_sees_only_own_risk_indicator(http, who):
+    mine = ok(http.get("/api/risk/mine", headers=who["emp"]))
+    assert {r["emp_id"] for r in mine} <= {14}
+    # the team-wide endpoints stay closed to employees
+    assert http.get("/api/risk/latest", headers=who["emp"]).status_code == 403
+    assert http.get("/api/risk/alerts", headers=who["emp"]).status_code == 403
